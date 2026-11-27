@@ -17,7 +17,7 @@ services:
     networks:
       - proxy-net
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - /opt/stacks/ucm-odoo-middleware/data:/app/data:rw
       - ./src/logger.js:/app/src/logger.js:ro
@@ -32,6 +32,10 @@ services:
       - ./src/presentation/api/router.js:/app/src/presentation/api/router.js:ro
       - ./src/presentation/api/middleware/security.js:/app/src/presentation/api/middleware/security.js:ro
       - ./src/presentation/admin/index.html:/app/src/presentation/admin/index.html:ro
+      - ./src/presentation/admin/manifest.json:/app/src/presentation/admin/manifest.json:ro
+      - ./src/presentation/admin/sw.js:/app/src/presentation/admin/sw.js:ro
+      - ./src/presentation/admin/icons/icon-192.svg:/app/src/presentation/admin/icons/icon-192.svg:ro
+      - ./src/presentation/admin/icons/icon-512.svg:/app/src/presentation/admin/icons/icon-512.svg:ro
       - ./src/presentation/admin/js/app.js:/app/src/presentation/admin/js/app.js:ro
       - ./src/presentation/admin/js/calls.js:/app/src/presentation/admin/js/calls.js:ro
       - ./src/infrastructure/transcription/WhisperService.js:/app/src/infrastructure/transcription/WhisperService.js:ro
@@ -47,10 +51,8 @@ services:
           cpus: "2.0"
     healthcheck:
       test:
-        - CMD
-        - curl
-        - -sf
-        - http://localhost:3000/health
+        - CMD-SHELL
+        - curl -s -o /dev/null http://localhost:3000/health
       interval: 30s
       timeout: 5s
       retries: 3

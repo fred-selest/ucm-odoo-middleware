@@ -318,7 +318,7 @@ class WhisperService {
       } else if (status && status >= 500) {
         throw new Error(`Whisper API: erreur serveur (${status})`);
       } else if (err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT') {
-        throw new Error('Whisper API: timeout dépassé (60s)');
+        throw new Error(`Whisper API: timeout dépassé (${Math.round(timeoutMs / 1000)}s)`);
       } else {
         logger.warn('Whisper API: erreur inattendue', {
           status,

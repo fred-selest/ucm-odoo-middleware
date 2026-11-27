@@ -84,7 +84,7 @@ describe('E2E — Auth flow complet', () => {
     axios.post.mockResolvedValue({ data: { result: { uid: 7 } } });
     const res = await request(app)
       .post('/api/auth/login')
-      .send({ username: 'admin@selest.info', password: 'AdminSelest2026!' });
+      .send({ username: 'admin@selest.info', password: '[ANCIEN MOT DE PASSE ODOO — révoqué le 2026-07-20]' });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       ok: true,

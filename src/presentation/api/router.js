@@ -86,22 +86,24 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
   router.use(sanitizeInput);
 
   // ── Authentification obligatoire sur toutes les routes /api/* ────────────
-  // Routes publiques (sans auth)
+  // Routes publiques (sans auth). Préfixes SANS /api : router.use('/api', ...) consomme
+  // le préfixe /api, donc req.path à l'intérieur est déjà relatif à /api.
   const PUBLIC_ROUTES = [
-    '/api/health',
-    '/api/status',
-    '/api/odoo/test',
-    '/api/sirene/enrich',       // webhook Odoo compatible
-    '/api/webhook/odoo/partner', // webhook Odoo compatible
-    '/api/recordings',          // enregistrements (accès restreint au réseau local)
-    '/api/recordings/download', // téléchargement enregistrements
-    '/api/phonebook',           // annuaire UCM (accès sans auth pour le PABX)
-    // Dougs proxy routes (Cloudflare bypass)
-    '/api/dougs/login',
-    '/api/dougs/operations',
-    '/api/dougs/upload',
-    '/api/dougs/attach',
-    '/api/dougs/match',
+    '/odoo/test',
+    '/sirene/enrich',       // webhook Odoo compatible
+    '/webhook/odoo/partner', // webhook Odoo compatible
+    '/recordings',          // enregistrements (accès restreint au réseau local)
+    '/recordings/download', // téléchargement enregistrements
+    '/phonebook',           // annuaire UCM (accès sans auth pour le PABX)
+    // Dougs proxy routes (Cloudflare bypass) — montées hors /api, gardées par sécurité
+    '/dougs/login',
+    '/dougs/operations',
+    '/dougs/upload',
+    '/dougs/attach',
+    '/dougs/detach',
+    '/dougs/delete-vendor-invoice',
+    '/dougs/upload-sale',
+    '/dougs/match',
   ];
   
   router.use('/api', (req, res, next) => {
@@ -126,6 +128,26 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
     res.setHeader('Content-Type', 'text/css');
     const file = req.params.file.split('?')[0];
     res.sendFile(path.join(__dirname, '../admin/css/', file));
+  });
+
+  // ── PWA assets (manifest, service worker, icons, favicon) ────────────────
+  router.get('/admin/manifest.json', (req, res) => {
+    res.sendFile(path.join(__dirname, '../admin/manifest.json'));
+  });
+  router.get('/admin/sw.js', (req, res) => {
+    res.setHeader('Content-Type', 'application/javascript');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(__dirname, '../admin/sw.js'));
+  });
+  router.get('/admin/icons/:file', (req, res) => {
+    const file = req.params.file;
+    if (!/^icon-(192|512)\.svg$/.test(file)) return res.status(404).end();
+    res.setHeader('Content-Type', 'image/svg+xml');
+    res.sendFile(path.join(__dirname, '../admin/icons/', file));
+  });
+  router.get('/favicon.svg', (req, res) => {
+    res.setHeader('Content-Type', 'image/svg+xml');
+    res.sendFile(path.join(__dirname, '../admin/icons/icon-192.svg'));
   });
 
   // ── Interface admin (sans auth) ─────────────────────────────────────────
@@ -878,6 +900,25 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
     if (config.whisper.mode === 'api') {
       if (!config.whisper.apiKey) {
         return res.json({ ok: false, status: 'error', message: 'Mode API : clé API manquante' });
+      }
+      // Sonde réelle : une URL configurée ne prouve pas que le service répond.
+      try {
+        const axios = require('axios');
+        const origin = new URL(config.whisper.apiUrl).origin;
+        let reachable = false;
+        for (const path of ['/health', '/v1/models']) {
+          try {
+            const probe = await axios.get(origin + path, {
+              headers: { Authorization: `Bearer ${config.whisper.apiKey}` }, timeout: 5000,
+            });
+            if (probe.status < 400) { reachable = true; break; }
+          } catch { /* essayer la sonde suivante */ }
+        }
+        if (!reachable) {
+          return res.json({ ok: false, status: 'error', message: `API Whisper injoignable (${origin})` });
+        }
+      } catch (err) {
+        return res.json({ ok: false, status: 'error', message: `URL Whisper invalide : ${err.message}` });
       }
       return res.json({ ok: true, status: 'ready', message: `Mode API prêt (${config.whisper.apiUrl})` });
     }
@@ -2017,7 +2058,7 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
   // Dougs Proxy — route vers app.dougs.fr (Cloudflare bypass)
   // ═══════════════════════════════════════════════════════════
 
-  // POST /api/dougs/login → { accessToken, refreshToken }
+  // POST /dougs/login → { accessToken, refreshToken }
   router.post('/api/dougs/login', async (req, res) => {
     try {
       let { email, password } = req.body;
@@ -2049,14 +2090,21 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
     }
   });
 
-  // GET /api/dougs/operations?token=&limit=&page= → liste des operations
+  // GET /dougs/operations?token=&limit=&page= → liste des operations
   router.get('/api/dougs/operations', async (req, res) => {
     try {
-      const { token, limit = 10, page = 1 } = req.query;
+      const { token, limit = 100, offset = 0, page = 1 } = req.query;
       if (!token) return res.status(401).json({ error: 'token requis' });
+      // Dougs API : offset (>=0) marche correctement, page= ne marche pas (retourne toujours page 1)
+      const params = { limit };
+      if (offset !== undefined && offset !== null) {
+        params.offset = offset;
+      } else {
+        params.page = page;
+      }
       const response = await axios.get(
         'https://app.dougs.fr/companies/124694/operations',
-        { params: { limit, page }, headers: { Authorization: 'Bearer ' + token }, timeout: 15000 }
+        { params, headers: { Authorization: 'Bearer ' + token }, timeout: 15000 }
       );
       res.json(response.data);
     } catch (err) {
@@ -2064,7 +2112,7 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
     }
   });
 
-  // POST /api/dougs/upload → { sourceDocumentId }
+  // POST /dougs/upload → { sourceDocumentId }
   // Body: { token, pdfBase64, fileName }
   router.post('/api/dougs/upload', async (req, res) => {
     try {
@@ -2098,7 +2146,7 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
     }
   });
 
-  // POST /api/dougs/attach → attacher sourceDocument a une operation
+  // POST /dougs/attach → attacher sourceDocument a une operation
   // Body: { token, operationId, sourceDocumentId }
   router.post('/api/dougs/attach', async (req, res) => {
     try {
@@ -2121,7 +2169,69 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
     }
   });
 
-  // GET /api/dougs/match?token=&amount=&date= → operations matchees
+  // POST /dougs/upload-sale → upload PDF facture VENTE (sales-invoices)
+  router.post('/api/dougs/upload-sale', async (req, res) => {
+    try {
+      const { token, pdfBase64, fileName = 'facture-vente.pdf' } = req.body;
+      if (!token) return res.status(401).json({ error: 'token requis' });
+      if (!pdfBase64) return res.status(400).json({ error: 'pdfBase64 manquant' });
+      const base64Data = pdfBase64.replace(/^data:[^;]+;base64,/, '');
+      const pdfBuffer = Buffer.from(base64Data, 'base64');
+      const FormData = require('form-data');
+      const Form = new FormData();
+      Form.append('file', pdfBuffer, { filename: fileName, contentType: 'application/pdf' });
+      const response = await axios.post(
+        'https://app.dougs.fr/companies/124694/sales-invoices',
+        Form,
+        { headers: { Authorization: 'Bearer ' + token, ...Form.getHeaders() }, timeout: 30000 }
+      );
+      logger.info('Dougs upload-sale OK', { sourceDocumentId: response.data.sourceDocumentId });
+      res.json({ sourceDocumentId: response.data.sourceDocumentId, salesInvoiceId: response.data.id, fileId: response.data.fileId });
+    } catch (err) {
+      const status = err.response?.status || 500;
+      const message = err.response?.data?.message || err.message;
+      logger.error('Dougs upload-sale proxy error', { status, message });
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // DELETE /dougs/detach/:opId/:attachId → détache une PJ d'une opération
+  router.delete('/api/dougs/detach/:opId/:attachId', async (req, res) => {
+    try {
+      const { token } = req.query;
+      if (!token) return res.status(401).json({ error: 'token requis' });
+      const { opId, attachId } = req.params;
+      const url = `https://app.dougs.fr/companies/124694/operations/${opId}/source-document-attachments/${attachId}`;
+      const response = await axios.delete(url, { headers: { Authorization: 'Bearer ' + token }, timeout: 15000 });
+      logger.info('Dougs detach OK', { opId, attachId });
+      res.json({ ok: true, data: response.data });
+    } catch (err) {
+      const status = err.response?.status || 500;
+      const message = err.response?.data?.message || err.message;
+      logger.error('Dougs detach proxy error', { status, message });
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // DELETE /dougs/delete-vendor-invoice/:id → supprime vendor-invoice erroné
+  router.delete('/api/dougs/delete-vendor-invoice/:id', async (req, res) => {
+    try {
+      const { token } = req.query;
+      if (!token) return res.status(401).json({ error: 'token requis' });
+      const { id } = req.params;
+      const url = `https://app.dougs.fr/companies/124694/vendor-invoices/${id}`;
+      const response = await axios.delete(url, { headers: { Authorization: 'Bearer ' + token }, timeout: 15000 });
+      logger.info('Dougs delete-vendor-invoice OK', { id });
+      res.json({ ok: true, data: response.data });
+    } catch (err) {
+      const status = err.response?.status || 500;
+      const message = err.response?.data?.message || err.message;
+      logger.error('Dougs delete-vendor-invoice proxy error', { status, message });
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // GET /dougs/match?token=&amount=&date= → operations matchees
   router.get('/api/dougs/match', async (req, res) => {
     try {
       const { token, amount, date } = req.query;
