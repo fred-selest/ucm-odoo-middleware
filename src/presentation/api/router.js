@@ -23,6 +23,7 @@ const {
 } = require('./middleware');
 
 const BUILD_VERSION = Date.now();
+const APP_VERSION   = require('../../../package.json').version;
 
 // ── Tampon de logs en mémoire ─────────────────────────────────────────────
 const LOG_BUFFER     = [];
@@ -191,6 +192,7 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
   // ── Statut global (sans auth) ──────────────────────────────────────────
   router.get('/status', (req, res) => {
     res.json({
+      version: APP_VERSION,
       ucm: {
         httpConnected: ucmHttpClient?.authenticated || false,
         wsConnected: ucmWsClient?.connected || false,
@@ -232,12 +234,13 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
     if (healthAgent) {
       const status = healthAgent.getStatus();
       const isHealthy = healthAgent.isHealthy();
-      res.status(isHealthy ? 200 : 503).json(status);
+      res.status(isHealthy ? 200 : 503).json({ version: APP_VERSION, ...status });
     } else {
       const ucmHttpOk = ucmHttpClient?.authenticated || false;
       const ucmWsOk = ucmWsClient?.connected || false;
       const ucmOk = ucmHttpOk && ucmWsOk;
       res.status(ucmOk ? 200 : 503).json({
+        version: APP_VERSION,
         status: ucmOk ? 'ok' : 'degraded',
         ucm: ucmOk,
         ucmHttp: ucmHttpOk,

@@ -254,6 +254,15 @@ describe('E2E — Endpoint public + métriques', () => {
     expect([200, 503]).toContain(res.status);
   });
 
+  test('GET /health et /status exposent la version du package', async () => {
+    const { version } = require('../package.json');
+    const health = await request(app).get('/health');
+    expect(health.body.version).toBe(version);
+    const status = await request(app).get('/status');
+    expect(status.status).toBe(200);
+    expect(status.body.version).toBe(version);
+  });
+
   test('GET /metrics → 200 + format Prometheus', async () => {
     const res = await request(app).get('/metrics');
     expect(res.status).toBe(200);

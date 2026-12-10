@@ -4,6 +4,16 @@
 
 let appStarted = false;
 
+// ── Version du middleware (badge navbar + écran de connexion) ────────────────
+function showAppVersion(version) {
+  if (!version) return;
+  document.querySelectorAll('.app-version').forEach((el) => {
+    el.textContent = `v${version}`;
+    el.classList.remove('d-none');
+  });
+}
+fetch('/status').then((r) => r.json()).then((d) => showAppVersion(d?.version)).catch(() => {});
+
 function startApp() {
   if (appStarted) return;
   appStarted = true;
@@ -49,6 +59,7 @@ async function fetchStatus() {
   try {
     const r = await fetch('/status');
     const d = await r.json();
+    showAppVersion(d?.version);
     if (!d?.ucm) return;
 
     const isWebhook = d.ucm.mode === 'webhook';
