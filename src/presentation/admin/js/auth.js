@@ -5,10 +5,13 @@
 let SESSION_TOKEN = sessionStorage.getItem('ucm_token') || '';
 
 async function apiFetch(path, opts = {}) {
+  // Déconnecté : les setInterval du tableau de bord continuent de tourner ;
+  // on n'appelle pas l'API (sinon ~20 requêtes 401 toutes les 30 s).
+  if (!SESSION_TOKEN) throw new Error('401');
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
   if (SESSION_TOKEN) headers['X-Session-Token'] = SESSION_TOKEN;
   const r = await fetch(path, { ...opts, headers });
-  if (r.status === 401) { doLogout(); throw new Error('401'); }
+  if (r.status === 401) { SESSION_TOKEN = ''; doLogout(); throw new Error('401'); }
   return r;
 }
 

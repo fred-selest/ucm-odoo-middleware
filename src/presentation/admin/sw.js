@@ -9,7 +9,7 @@
  * Versioning : CACHE_NAME bumpé à chaque breaking change
  */
 
-const CACHE_NAME = 'ucm-admin-v1';
+const CACHE_NAME = 'ucm-admin-v2';
 const STATIC_ASSETS = [
   '/admin/',
   '/admin/manifest.json',
@@ -47,18 +47,18 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/webhook/')) return; // webhooks
   if (url.pathname.startsWith('/api/sirene/')) return;  // SIRENE enrichment
 
-  // Cache-first pour les assets statiques du même origin
-  if (url.origin === self.location.origin
-      && (url.pathname.startsWith('/admin/')
-          || url.pathname.startsWith('/admin/css/')
-          || url.pathname.startsWith('/admin/js/')
-          || url.pathname.startsWith('/admin/icons/'))) {
+  // Network-first pour l'interface admin (HTML/JS/CSS/icônes) : un déploiement
+  // est visible immédiatement ; le cache ne sert qu'hors ligne. (En cache-first,
+  // les PWA installées gardaient l'ancien JS indéfiniment.)
+  if (url.origin === self.location.origin && url.pathname.startsWith('/admin/')) {
     event.respondWith(
-      caches.match(request).then((cached) => cached || fetch(request).then((res) => {
-        const clone = res.clone();
-        if (res.ok) caches.open(CACHE_NAME).then((c) => c.put(request, clone));
+      fetch(request).then((res) => {
+        if (res.ok) {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(request, clone));
+        }
         return res;
-      }))
+      }).catch(() => caches.match(request))
     );
     return;
   }

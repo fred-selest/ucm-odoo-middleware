@@ -17,7 +17,7 @@ const express     = require('express');
 const swaggerUi   = require('swagger-ui-express');
 const compression = require('compression');
 const cors        = require('cors');
-const rateLimit   = require('express-rate-limit');
+const rateLimit   = require('express-rate-limit').rateLimit;
 
 const config = require('./config');
 const logger = require('./logger');

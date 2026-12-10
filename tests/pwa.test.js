@@ -127,6 +127,14 @@ describe('PWA — index.html', () => {
   });
 });
 
+describe('PWA — mises à jour visibles', () => {
+  test('sw.js sert /admin/ en network-first (pas de cache-first)', () => {
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'src/presentation/admin/sw.js'), 'utf8');
+    expect(sw).not.toMatch(/caches\.match\(request\)\.then\(\(cached\) => cached \|\| fetch/);
+    expect(sw).toMatch(/fetch\(request\)\.then[\s\S]*\.catch\(\(\) => caches\.match\(request\)\)/);
+  });
+});
+
 describe('PWA — fichiers embarqués dans l\'image Docker', () => {
   // Le code est figé dans l'image (plus de bind mount fichier par fichier :
   // un fichier ajouté sous src/ n'était pas monté → 404/500 silencieux).
