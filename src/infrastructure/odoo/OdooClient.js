@@ -83,7 +83,8 @@ class OdooClient {
     });
 
     const contact = result?.[0] ? this._formatContact(result[0]) : null;
-    logger.info('Odoo: contact trouvé', { phone, contact: contact?.name || null });
+    if (contact) logger.info('Odoo: contact trouvé', { phone, contact: contact.name });
+    else logger.debug('Odoo: aucun contact pour ce numéro', { phone });
 
     this._cache.set(cacheKey, {
       contact,
