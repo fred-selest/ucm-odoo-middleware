@@ -9,7 +9,7 @@
  * Versioning : CACHE_NAME bumpé à chaque breaking change
  */
 
-const CACHE_NAME = 'ucm-admin-v2';
+const CACHE_NAME = 'ucm-admin-v3';
 const STATIC_ASSETS = [
   '/admin/',
   '/admin/manifest.json',
@@ -63,24 +63,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first avec fallback cache pour les API GET
-  if (url.pathname.startsWith('/api/')) {
-    event.respondWith(
-      fetch(request).then((res) => {
-        // Cache uniquement les réponses 200 et courtes (< 1 MB)
-        if (res.ok) {
-          const clone = res.clone();
-          res.clone().text().then((body) => {
-            if (body.length < 1024 * 1024) {
-              caches.open(CACHE_NAME).then((c) => c.put(request, clone));
-            }
-          }).catch(() => {});
-        }
-        return res;
-      }).catch(() => caches.match(request))
-    );
-    return;
-  }
+  // API : jamais de cache (données privées : historique, contacts, enregistrements)
+  if (url.pathname.startsWith('/api/')) return;
+
 });
 
 // Permet au client de forcer la mise à jour du SW

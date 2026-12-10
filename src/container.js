@@ -41,6 +41,8 @@ const NotificationService = require('./application/NotificationService');
 const CdrSyncService     = require('./application/CdrSyncService');
 
 const createRouter        = require('./presentation/api/router');
+const { localOnly }       = require('./presentation/api/middleware/access');
+const { checkSession }    = require('./presentation/api/middleware/auth');
 const createQueuesRouter  = require('./presentation/api/queues.routes');
 
 async function buildContainer() {
@@ -62,7 +64,7 @@ async function buildContainer() {
   // ── HTTP + WebSocket ────────────────────────────────────────────────────
   const app = buildApp();
   const httpServer = http.createServer(app);
-  const wsServer = new WsServer(httpServer);
+  const wsServer = new WsServer(httpServer, { authenticate: checkSession });
 
   // ── Application ─────────────────────────────────────────────────────────
   const spamScoreService    = new SpamScoreService();
@@ -131,8 +133,9 @@ function buildApp() {
   app.disable('x-powered-by');
   app.use(compression({ threshold: 1024 }));
 
-  // Endpoint métriques Prometheus (avant le rate-limit global pour ne pas être bloqué)
-  app.get('/metrics', metricsHandler);
+  // Endpoint métriques Prometheus (avant le rate-limit global pour ne pas être bloqué).
+  // Interne uniquement : il expose volumes d'appels et état des services.
+  app.get('/metrics', localOnly, metricsHandler);
 
   app.use(cors({
     origin: config.app.allowedOrigins || ['https://admin.ucm.local'],
@@ -158,9 +161,9 @@ function buildApp() {
   // Observabilité HTTP : compte chaque requête par route/status
   app.use(httpMetricsMiddleware);
 
-  // Swagger UI
-  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
-  app.get('/api-docs.json', (req, res) => {
+  // Swagger UI — interne uniquement (cartographie complète de l'API)
+  app.use('/api-docs', localOnly, swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+  app.get('/api-docs.json', localOnly, (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     res.send(swaggerSpec);
   });

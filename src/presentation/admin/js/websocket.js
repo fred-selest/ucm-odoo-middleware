@@ -5,15 +5,25 @@
 let ws;
 
 function connectWs() {
+  if (!SESSION_TOKEN) return; // pas de flux d'appels sans session
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${location.host}/ws`);
   ws.onopen  = () => {
-    setWsStatus(true);
-    subscribeToExtensions();
+    // Le serveur exige l'authentification avant tout abonnement
+    ws.send(JSON.stringify({ type: 'auth', token: SESSION_TOKEN }));
   };
-  ws.onclose = () => { setWsStatus(false); setTimeout(connectWs, 3000); };
+  ws.onclose = (ev) => {
+    setWsStatus(false);
+    if (ev.code === 4401) return; // session invalide : l'API renverra 401 → écran de connexion
+    if (SESSION_TOKEN) setTimeout(connectWs, 3000);
+  };
   ws.onmessage = ({ data }) => {
     let msg; try { msg = JSON.parse(data); } catch { return; }
+    if (msg.type === 'authenticated') {
+      setWsStatus(true);
+      subscribeToExtensions();
+      return;
+    }
     if (msg.type === 'call:incoming') {
       addCallRow(msg.data, 'incoming');
       showIncomingCallPopup(msg.data);
@@ -44,7 +54,7 @@ function connectWs() {
 
 async function subscribeToExtensions() {
   try {
-    const r = await fetch('/status');
+    const r = await apiFetch('/api/status');
     if (!r.ok) return;
     const d = await r.json();
     const extensions = d.ucm?.watchExtensions || [];

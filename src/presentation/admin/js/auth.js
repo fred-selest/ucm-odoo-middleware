@@ -50,6 +50,9 @@ function doLogout() {
   SESSION_TOKEN = '';
   sessionStorage.removeItem('ucm_token');
   sessionStorage.removeItem('ucm_user');
+  // Fermer le flux temps réel et purger les caches du service worker
+  try { if (typeof ws !== 'undefined' && ws) ws.close(); } catch { /* déjà fermé */ }
+  if (window.caches) caches.keys().then((keys) => keys.forEach((k) => caches.delete(k))).catch(() => {});
   showLogin();
 }
 

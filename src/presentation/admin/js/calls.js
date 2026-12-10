@@ -102,7 +102,7 @@ function cleanupAudioPlayerOffset() {
 
 window.addEventListener('resize', updateAudioPlayerOffset);
 
-function playRecording(url) {
+function playRecording(url, filename = '') {
   // Arrêter et fermer le lecteur précédent
   if (_playerAudio) { _playerAudio.pause(); _playerAudio.src = ''; _playerAudio = null; }
   if (_playerContainer) { _playerContainer.remove(); _playerContainer = null; }
@@ -126,7 +126,7 @@ function playRecording(url) {
       <div id="apThumb" style="position:absolute;top:50%;transform:translate(-50%,-50%);left:0%;width:14px;height:14px;background:#fff;border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,.4);pointer-events:none"></div>
     </div>
     <span id="apDuration" style="min-width:38px;font-variant-numeric:tabular-nums">0:00</span>
-    <a href="${url}" download title="Télécharger" class="btn btn-sm btn-outline-light rounded-circle d-flex align-items-center justify-content-center" style="width:32px;height:32px;flex-shrink:0">
+    <a href="${url}" download="${esc(filename)}" title="Télécharger" class="btn btn-sm btn-outline-light rounded-circle d-flex align-items-center justify-content-center" style="width:32px;height:32px;flex-shrink:0">
       <i class="bi bi-download" style="font-size:.8rem"></i>
     </a>
     <button id="apCloseBtn" class="btn btn-sm btn-outline-light rounded-circle d-flex align-items-center justify-content-center" style="width:32px;height:32px;flex-shrink:0">

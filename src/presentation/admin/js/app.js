@@ -57,7 +57,7 @@ function startApp() {
 // ── Status polling ─────────────────────────────────────────────────────────
 async function fetchStatus() {
   try {
-    const r = await fetch('/status');
+    const r = await apiFetch('/api/status');
     const d = await r.json();
     showAppVersion(d?.version);
     if (!d?.ucm) return;
@@ -827,30 +827,44 @@ function viewContact(id) {
 let _currentAudio = null;
 
 /**
- * Joue un enregistrement audio
+ * Joue un enregistrement audio.
+ * Les enregistrements exigent une session : on les télécharge via apiFetch
+ * (en-tête X-Session-Token) puis on lit le blob local — un <audio src> direct
+ * ne peut pas envoyer l'en-tête.
  * @param {string} url - URL de l'enregistrement (ex: /api/recordings/download/fichier.wav)
  */
-function playRecording(url) {
+let _recordingBlobUrl = null;
+async function playRecording(url) {
+  let src = url;
+  const filename = decodeURIComponent(String(url).split('/').pop() || 'enregistrement.wav');
+  if (String(url).startsWith('/api/')) {
+    try {
+      const r = await apiFetch(url);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      if (_recordingBlobUrl) URL.revokeObjectURL(_recordingBlobUrl);
+      _recordingBlobUrl = URL.createObjectURL(await r.blob());
+      src = _recordingBlobUrl;
+    } catch (err) {
+      console.error('Erreur téléchargement audio:', err);
+      showToast('Enregistrement indisponible', 'danger');
+      return;
+    }
+  }
+
   if (typeof window.playRecordingBar === 'function') {
-    window.playRecordingBar(url);
+    window.playRecordingBar(src, filename);
     return;
   }
 
-  // Stopper la lecture en cours si existe
   if (_currentAudio) {
     _currentAudio.pause();
     _currentAudio = null;
   }
-  
-  // Créer un nouvel élément audio
-  _currentAudio = new Audio(url);
+  _currentAudio = new Audio(src);
   _currentAudio.play().catch(err => {
     console.error('Erreur lecture audio:', err);
     showToast('Erreur lors de la lecture', 'danger');
   });
-  
-  // Feedback visuel optionnel
-  console.log('Lecture audio:', url);
 }
 
 // ── Notifications Configuration ──────────────────────────────────────────────

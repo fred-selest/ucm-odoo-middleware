@@ -21,6 +21,12 @@ const {
   createSession,
   checkSession,
 } = require('./middleware');
+const {
+  localOnly,
+  sessionOrLocal,
+  webhookTokenOrLocal,
+  allowlistOrAuth,
+} = require('./middleware/access');
 
 const BUILD_VERSION = Date.now();
 const APP_VERSION   = require('../../../package.json').version;
@@ -40,13 +46,7 @@ function apiRequireSession(req, res, next) {
   const p = req.path;
   const isPublic =
     p.startsWith('/auth/') ||
-    p.startsWith('/sirene/') ||
-    p.startsWith('/webhook/') ||
-    p === '/odoo/test' ||
-    p === '/health' ||
-    p === '/health/status' ||
-    p === '/status' ||
-    p === '/metrics';
+    p.startsWith('/webhook/');
   if (isPublic) return next();
   return requireSession(req, res, next);
 }
@@ -89,24 +89,17 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
   // ── Authentification obligatoire sur toutes les routes /api/* ────────────
   // Routes publiques (sans auth). Préfixes SANS /api : router.use('/api', ...) consomme
   // le préfixe /api, donc req.path à l'intérieur est déjà relatif à /api.
+  // Chaque route listée ici applique SON propre contrôle d'accès (voir
+  // middleware/access.js) : rien n'est ouvert à Internet sans garde.
   const PUBLIC_ROUTES = [
-    '/odoo/test',
-    '/sirene/enrich',       // webhook Odoo compatible
-    '/webhook/odoo/partner', // webhook Odoo compatible
-    '/recordings',          // enregistrements (accès restreint au réseau local)
-    '/recordings/download', // téléchargement enregistrements
-    '/phonebook',           // annuaire UCM (accès sans auth pour le PABX)
-    // Dougs proxy routes (Cloudflare bypass) — montées hors /api, gardées par sécurité
-    '/dougs/login',
-    '/dougs/operations',
-    '/dougs/upload',
-    '/dougs/attach',
-    '/dougs/detach',
-    '/dougs/delete-vendor-invoice',
-    '/dougs/upload-sale',
-    '/dougs/match',
+    '/webhook/odoo/partner',  // jeton webhook (?token= / X-Webhook-Token) ou interne
+    '/recordings/download',   // session admin ou interne (Whisper via localhost)
+    '/phonebook/ucm.xml',     // IP du PABX, jeton webhook, session ou interne
+    '/dougs/',                // interne uniquement (tunnel SSH depuis le DGX)
   ];
   
+  router.use('/api/dougs', localOnly);
+
   router.use('/api', (req, res, next) => {
     // Vérifier si la route est publique
     const isPublic = PUBLIC_ROUTES.some(route => 
@@ -173,7 +166,7 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
     res.json({ ok: true });
   });
 
-  // ── Test Odoo (sans auth) ────────────────────────────────────────────────
+  // ── Test Odoo (session requise) ──────────────────────────────────────────
   router.post('/api/odoo/test', async (req, res) => {
     try {
       const { phone } = req.body || {};
@@ -188,9 +181,18 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
     }
   });
 
-  // ── Authentification requise pour /api/* ────────────────────────────────
-  // ── Statut global (sans auth) ──────────────────────────────────────────
+  // ── Statut public minimal (version + état global, sans détail d'infra) ──
   router.get('/status', (req, res) => {
+    const { healthAgent } = req.app.locals;
+    res.json({
+      version:   APP_VERSION,
+      status:    healthAgent ? (healthAgent.isHealthy() ? 'ok' : 'degraded') : 'unknown',
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // ── Statut détaillé (session requise) ───────────────────────────────────
+  router.get('/api/status', requireSession, (req, res) => {
     res.json({
       version: APP_VERSION,
       ucm: {
@@ -234,7 +236,18 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
     if (healthAgent) {
       const status = healthAgent.getStatus();
       const isHealthy = healthAgent.isHealthy();
-      res.status(isHealthy ? 200 : 503).json({ version: APP_VERSION, ...status });
+      res.status(isHealthy ? 200 : 503).json({
+        version:  APP_VERSION,
+        status:   isHealthy ? 'ok' : 'degraded',
+        services: {
+          ucmHttp:      status.ucmHttp,
+          ucmWebSocket: status.ucmWebSocket,
+          odoo:         status.odoo,
+          database:     status.database,
+          ...(status.dolibarr !== 'disabled' && { dolibarr: status.dolibarr }),
+        },
+        timestamp: status.timestamp,
+      });
     } else {
       const ucmHttpOk = ucmHttpClient?.authenticated || false;
       const ucmWsOk = ucmWsClient?.connected || false;
@@ -1617,7 +1630,7 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
   });
 
   // GET /api/recordings/download/:filename - Télécharger un fichier WAV
-  router.get('/api/recordings/download/*', async (req, res) => {
+  router.get('/api/recordings/download/*', sessionOrLocal, async (req, res) => {
     try {
       // Extraire le filename de l'URL (tout après /api/recordings/download/)
       const fullPath = req.url.replace(/^\/api\/recordings\/download\//, '');
@@ -1869,7 +1882,7 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
    * Webhook appelé par une action automatisée Odoo lors de la création/modification d'un contact.
    * Body Odoo : { id, name, company_name, company_registry, ... }
    */
-  router.post('/api/webhook/odoo/partner', async (req, res) => {
+  router.post('/api/webhook/odoo/partner', webhookTokenOrLocal(webhookManager), async (req, res) => {
     try {
       const record = req.body || {};
       const partnerId = record.id;
@@ -1972,7 +1985,10 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
   });
 
   // ── Annuaire UCM — Remote Phonebook XML (public, accès PABX sans auth) ───
-  router.get('/api/phonebook/ucm.xml', async (req, res) => {
+  router.get('/api/phonebook/ucm.xml', allowlistOrAuth({
+    allowedIps: [config.ucm.host, ...String(process.env.PHONEBOOK_ALLOWED_IPS || '').split(',')],
+    webhookManager,
+  }), async (req, res) => {
     try {
       if (typeof crm.getAllContactsWithPhone !== 'function') {
         return res.status(501).type('text/plain').send('Non supporté par ce CRM');
@@ -2275,7 +2291,7 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
 
 
   // Webhook: email → Hermes pour opportunités tickets
-  router.post('/webhooks/email-opportunite', async (req, res) => {
+  router.post('/webhooks/email-opportunite', webhookTokenOrLocal(webhookManager), async (req, res) => {
     try {
       const { from_email, from_name, subject, body, body_text, date, message_id } = req.body || {};
       
