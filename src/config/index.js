@@ -246,7 +246,8 @@ const config = {
       if (allowed.includes(k)) {
         // PROTECTION : Ne jamais écraser apiKey avec une valeur vide/null/undefined
         if (k === 'apiKey' && (v === '' || v === null || v === undefined)) {
-          logger.warn('Config Whisper: tentative écrasement apiKey par valeur vide - IGNORÉ');
+          // require différé : logger dépend de config (dépendance circulaire au chargement)
+          require('../logger').warn('Config Whisper: tentative écrasement apiKey par valeur vide - IGNORÉ');
           continue;
         }
         config.whisper[k] = v;

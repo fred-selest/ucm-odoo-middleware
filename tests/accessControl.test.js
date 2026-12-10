@@ -118,3 +118,17 @@ describe('Contrôle d\'accès — appels internes (tunnel SSH, localhost)', () =
     expect(res.status).toBe(200);
   });
 });
+
+describe('Routes de notifications (notificationService transmis au routeur)', () => {
+  let app;
+  beforeAll(async () => { app = (await buildContainer()).app; });
+
+  test('POST /api/webpush/subscribe ne lève plus de ReferenceError', async () => {
+    const token = auth.createSession(1, 'admin@selest.info');
+    const res = await request(app).post('/api/webpush/subscribe')
+      .set('X-Session-Token', token)
+      .send({ endpoint: 'https://push.example/abc', keys: { p256dh: 'k', auth: 'a' } });
+    expect(res.body.error || '').not.toMatch(/is not defined/);
+    expect(res.status).toBe(200);
+  });
+});

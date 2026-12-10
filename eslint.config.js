@@ -70,7 +70,18 @@ module.exports = [
     },
   },
 
-  // 4. Fichiers à ignorer
+  // 4. Code serveur (hors scripts navigateur de l'admin, qui partagent des
+  //    globals entre fichiers) : identifiant non défini = erreur. Cette règle
+  //    a révélé des ReferenceError réelles (notificationService, logger).
+  {
+    files: ['src/**/*.js', 'tests/**/*.js'],
+    ignores: ['src/presentation/admin/**'],
+    rules: {
+      'no-undef': 'error',
+    },
+  },
+
+  // 5. Fichiers à ignorer
   {
     ignores: [
       'node_modules/',
