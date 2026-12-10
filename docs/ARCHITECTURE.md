@@ -124,18 +124,13 @@ UCM ─HTTP POST─→ /api/webhooks
 - Mocks : `tests/setup.js` (logger) + `tests/__mocks__/constants.js`
 - Commande : `npm test`
 
-## docker-compose : bind mounts `ro`
+## Docker : code figé dans l'image
 
-⚠️ **Piège connu** : `docker-compose.yml` liste les fichiers source montés en `:ro`. Tout nouveau fichier ajouté à `src/` **doit** être ajouté à la liste des volumes, sinon les modifications sont ignorées tant que l'image Docker n'est pas reconstruite.
+Depuis la v2.2.0, `docker-compose.yml` ne monte plus aucun fichier de `src/` : seuls `data/` (SQLite, sessions, config) et l'heure système sont montés. Toute modification passe par un build (`scripts/deploy.sh`). Un test (`tests/pwa.test.js`) échoue si un bind mount `./src/` réapparaît.
 
-```yaml
-volumes:
-  - ./src/index.js:/app/src/index.js:ro
-  - ./src/container.js:/app/src/container.js:ro
-  - ./src/logger.js:/app/src/logger.js:ro
-  - ./src/infrastructure/database/Database.js:/app/src/infrastructure/database/Database.js:ro
-  # ... etc
-```
+## Routes HTTP
+
+`src/presentation/api/router.js` pose les middlewares globaux et la garde `/api/*`, puis enregistre les modules de `src/presentation/api/routes/` **dans l'ordre de `routes/index.js`**. L'ordre compte pour Express (ex. `GET /api/calls/history` avant `GET /api/calls/:uniqueId`). Chaque module exporte `function register(router, ctx)` ; `ctx` contient les services (crm, callHistory, wsServer…). Les contrôles d'accès des routes machine sont dans `middleware/access.js`.
 
 ## Migrations DB
 

@@ -56,7 +56,7 @@ Pour les détails (Clean Architecture, container DI, choix techniques), voir [`d
 
 ## Prérequis
 
-- **Node.js** ≥ 20
+- **Node.js** ≥ 24 (LTS — image `node:24-trixie-slim`)
 - **Docker** + Docker Compose (déploiement recommandé)
 - Un PBX **Grandstream UCM6xxx** accessible en HTTP/WebSocket (ou CloudUCM)
 - Un compte **Odoo** avec clé API (ou Dolibarr avec `DOLAPIKEY`)
@@ -155,9 +155,35 @@ Toute PR doit passer ces deux checks avant merge.
 npm run lint && npm test
 ```
 
-### Piège docker-compose : bind mounts `ro`
+### Déploiement (VPS)
 
-⚠️ `docker-compose.yml` liste les fichiers source montés en `:ro`. Tout nouveau fichier ajouté à `src/` **doit** être ajouté à la liste des volumes, sinon les modifications sont ignorées tant que l'image Docker n'est pas reconstruite. Voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#docker-compose--bind-mounts-ro).
+Le code est figé dans l'image Docker (aucun bind mount de `src/`). Sur le VPS :
+
+```bash
+cd /opt/stacks/ucm-odoo-middleware
+scripts/deploy.sh             # pull origin/main, build, smoke-test, mise en service
+scripts/deploy.sh --rollback  # revient à la dernière image de secours
+```
+
+Le script garde une image de secours (`ucm-odoo-middleware:rollback-<date>`, 3 conservées),
+teste la nouvelle image (sqlite3, config) avant `up -d`, attend `/health` et revient
+automatiquement en arrière si l'application ne répond pas.
+
+### Sécurité des accès
+
+Internet → Nginx Proxy Manager → conteneur. NPM pose toujours `X-Real-IP` ; une requête
+sans cet en-tête vient du réseau interne (tunnel SSH, réseau Docker, localhost).
+
+| Route | Accès |
+|---|---|
+| `/admin`, `/status` (version + état), `/health` (état des services) | public |
+| `/api/*`, WebSocket `/ws` (message `auth` avec le jeton de session) | session admin |
+| `/api/recordings/download/*` | session ou interne (Whisper) |
+| `/api/phonebook/ucm.xml` | IP du PABX (`UCM_HOST`, `PHONEBOOK_ALLOWED_IPS`), jeton webhook ou session |
+| `/webhook/:token`, `/api/webhook/odoo/partner`, `/webhooks/email-opportunite` | jeton webhook (`?token=` ou `X-Webhook-Token`) |
+| `/api/dougs/*`, `/metrics`, `/api-docs` | interne uniquement |
+
+Les sessions admin sont persistées dans `data/sessions.json` (0600) et survivent aux redémarrages.
 
 ## Observabilité
 
@@ -167,24 +193,20 @@ npm run lint && npm test
 curl http://localhost:3000/health
 ```
 
-Réponse :
+Réponse publique (le détail — mémoire, volumes d'appels — est sur `/api/health/status`, session requise) :
 ```json
 {
-  "ucmHttp": "connected",
-  "ucmWebSocket": "disabled",
-  "odoo": "connected",
-  "database": "healthy",
-  "websocket": "connected",
-  "uptime": 123.45,
-  "memory": {"heapTotal": 36, "heapUsed": 22, "rss": 90},
-  "consecutiveFailures": 0
+  "version": "2.4.0",
+  "status": "ok",
+  "services": { "ucmHttp": "connected", "ucmWebSocket": "disabled", "odoo": "connected", "database": "healthy" },
+  "timestamp": "2026-12-10T15:19:39.211Z"
 }
 ```
 
 ### Métriques Prometheus
 
 ```bash
-curl http://localhost:3000/metrics
+curl http://localhost:3000/metrics   # interne uniquement (403 via le proxy public)
 ```
 
 Métriques exposées (préfixe `ucm_`) :
@@ -197,6 +219,15 @@ Métriques exposées (préfixe `ucm_`) :
 Compatible avec n'importe quel scrape Prometheus standard.
 
 ## Changelog
+
+### v2.4.0 — 2026-12-10
+- **Sécurité** : WebSocket authentifié ; routes Dougs, métriques et docs API réservées à l'interne ; enregistrements, test Odoo et SIRENE sous session ; annuaire PABX par IP/jeton ; webhooks entrants par jeton ; `/status` et `/health` publics réduits ; PWA sans cache des données API.
+- Sessions persistantes, statut/journaux poussés en temps réel par WebSocket, Node 24, `scripts/deploy.sh` avec retour arrière automatique.
+- `router.js` découpé en 17 modules (`src/presentation/api/routes/`).
+- Correctifs : configuration des notifications et abonnement Web Push (ReferenceError), avertissement Whisper (`logger` non importé).
+
+### v2.2.x — 2026-12-10
+- Dépendances à jour (0 vulnérabilité en production), image Debian trixie, logs allégés, version affichée dans l'interface.
 
 ### v2.1.2 — 2026-04-18
 - Fix responsive : cards colonne droite (`< 992px`)
