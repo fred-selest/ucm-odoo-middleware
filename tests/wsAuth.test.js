@@ -78,4 +78,29 @@ describe('WsServer — authentification obligatoire', () => {
     expect(wss.broadcast('status', {})).toBe(0);
     expect(await closed).toBe(4401);
   });
+
+  test('événements authenticated/closed + sendTo ciblé (push temps réel)', async () => {
+    const events = [];
+    wss.on('authenticated', (id) => events.push(['auth', id]));
+    wss.on('closed', (id) => events.push(['closed', id]));
+    wss.on('authenticated', (id) => wss.sendTo(id, 'status', { version: 'x' }));
+    const ws = await open();
+    const status = waitFor(ws, (m) => m.type === 'status');
+    ws.send(JSON.stringify({ type: 'auth', token: 'good-token' }));
+    expect((await status).data).toEqual({ version: 'x' });
+    const closed = new Promise((resolve) => wss.once('closed', resolve));
+    ws.close();
+    await closed;
+    expect(events.map((e) => e[0])).toEqual(['auth', 'closed']);
+  });
+
+  test('client non authentifié : pas d\'événement closed (pas de push inutile)', async () => {
+    const onClosed = jest.fn();
+    wss.on('closed', onClosed);
+    const ws = await open();
+    await new Promise((r) => setTimeout(r, 50));
+    ws.close();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(onClosed).not.toHaveBeenCalled();
+  });
 });

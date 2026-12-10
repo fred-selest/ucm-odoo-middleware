@@ -192,43 +192,70 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
   });
 
   // ── Statut détaillé (session requise) ───────────────────────────────────
-  router.get('/api/status', requireSession, (req, res) => {
-    res.json({
-      version: APP_VERSION,
-      ucm: {
-        httpConnected: ucmHttpClient?.authenticated || false,
-        wsConnected: ucmWsClient?.connected || false,
-        mode:      config.ucm.mode,
-        host:      config.ucm.host,
-        port:      config.ucm.webPort,
-        watchExtensions: config.ucm.watchExtensions,
-      },
-      crm: {
-        type:          crm.crmType || config.crm?.type || 'odoo',
-        authenticated: crm.isAuthenticated() || false,
-        cacheSize:     crm.cacheSize,
-      },
-      odoo: {
-        url:           config.odoo.url,
-        db:            config.odoo.db,
-        authenticated: config.crm?.type !== 'dolibarr' ? (crm.isAuthenticated() || false) : null,
-      },
-      websocket: {
-        clients:       wsServer.connectedCount,
-        subscriptions: wsServer.subscriptions,
-      },
-      calls:     { active: callHandler.activeCallsCount },
-      whisper: {
-        enabled:        config.whisper.enabled,
-        mode:           config.whisper.mode,
-        model:          config.whisper.model,
-        language:       config.whisper.language,
-      },
-      uptime:    process.uptime(),
-      memory:    process.memoryUsage(),
-      timestamp: new Date().toISOString(),
-    });
+  const buildStatus = () => ({
+    version: APP_VERSION,
+    ucm: {
+      httpConnected: ucmHttpClient?.authenticated || false,
+      wsConnected: ucmWsClient?.connected || false,
+      mode:      config.ucm.mode,
+      host:      config.ucm.host,
+      port:      config.ucm.webPort,
+      watchExtensions: config.ucm.watchExtensions,
+    },
+    crm: {
+      type:          crm.crmType || config.crm?.type || 'odoo',
+      authenticated: crm.isAuthenticated() || false,
+      cacheSize:     crm.cacheSize,
+    },
+    odoo: {
+      url:           config.odoo.url,
+      db:            config.odoo.db,
+      authenticated: config.crm?.type !== 'dolibarr' ? (crm.isAuthenticated() || false) : null,
+    },
+    websocket: {
+      clients:       wsServer.connectedCount,
+      subscriptions: wsServer.subscriptions,
+    },
+    calls:     { active: callHandler.activeCallsCount },
+    whisper: {
+      enabled:        config.whisper.enabled,
+      mode:           config.whisper.mode,
+      model:          config.whisper.model,
+      language:       config.whisper.language,
+    },
+    uptime:    process.uptime(),
+    memory:    process.memoryUsage(),
+    timestamp: new Date().toISOString(),
   });
+
+  router.get('/api/status', requireSession, (req, res) => {
+    res.json(buildStatus());
+  });
+
+  // ── Temps réel : le serveur pousse statut et journaux aux tableaux de bord
+  // authentifiés (remplace l'interrogation toutes les 3–5 s de chaque onglet).
+  const STATUS_PUSH_MS = 10000;
+  const pushStatus = () => {
+    if (wsServer?.connectedCount) wsServer.broadcast('status', buildStatus());
+  };
+  if (wsServer?.on) {
+    wsServer.on('authenticated', (clientId) => wsServer.sendTo(clientId, 'status', buildStatus()));
+    wsServer.on('authenticated', pushStatus); // nombre de clients changé pour les autres
+    wsServer.on('closed', pushStatus);
+    const statusTimer = setInterval(pushStatus, STATUS_PUSH_MS);
+    if (typeof statusTimer.unref === 'function') statusTimer.unref();
+
+    let pushingLog = false; // garde anti-réentrance (un log émis pendant l'envoi)
+    logger.on('data', (info) => {
+      if (pushingLog || !wsServer.connectedCount) return;
+      pushingLog = true;
+      try {
+        wsServer.broadcast('log', { ts: new Date().toISOString(), level: info.level, msg: info.message });
+      } finally {
+        pushingLog = false;
+      }
+    });
+  }
 
   // ── Healthcheck public ──────────────────────────────────────────────────
   router.get('/health', (req, res) => {

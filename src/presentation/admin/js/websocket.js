@@ -3,6 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 let ws;
+let wsLive = false; // flux temps réel actif (statut/journaux poussés par le serveur)
 
 function connectWs() {
   if (!SESSION_TOKEN) return; // pas de flux d'appels sans session
@@ -13,6 +14,7 @@ function connectWs() {
     ws.send(JSON.stringify({ type: 'auth', token: SESSION_TOKEN }));
   };
   ws.onclose = (ev) => {
+    wsLive = false;
     setWsStatus(false);
     if (ev.code === 4401) return; // session invalide : l'API renverra 401 → écran de connexion
     if (SESSION_TOKEN) setTimeout(connectWs, 3000);
@@ -20,10 +22,14 @@ function connectWs() {
   ws.onmessage = ({ data }) => {
     let msg; try { msg = JSON.parse(data); } catch { return; }
     if (msg.type === 'authenticated') {
+      wsLive = true;
       setWsStatus(true);
       subscribeToExtensions();
+      fetchLogs(); // rattrape les lignes émises pendant la coupure
       return;
     }
+    if (msg.type === 'status') { renderStatus(msg.data); return; }
+    if (msg.type === 'log') { appendLog(msg.data); return; }
     if (msg.type === 'call:incoming') {
       addCallRow(msg.data, 'incoming');
       showIncomingCallPopup(msg.data);

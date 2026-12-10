@@ -1,5 +1,6 @@
 'use strict';
 
+const { EventEmitter }               = require('events');
 const { WebSocketServer, WebSocket } = require('ws');
 const { v4: uuidv4 }                 = require('uuid');
 const config                         = require('../../config');
@@ -31,13 +32,14 @@ const logger                         = require('../../logger');
 const AUTH_TIMEOUT_MS = 10000;
 const CLOSE_UNAUTHORIZED = 4401;
 
-class WsServer {
+class WsServer extends EventEmitter {
   /**
    * @param {http.Server} httpServer
    * @param {object} [opts]
    * @param {(token: string) => object|null} [opts.authenticate] valide un jeton de session
    */
   constructor(httpServer, { authenticate } = {}) {
+    super();
     this._authenticate = authenticate || (() => null);
     this._wss     = new WebSocketServer({
       server: httpServer,
@@ -65,6 +67,14 @@ class WsServer {
     }
     logger.debug('WS: notification envoyée', { extension, type, sent });
     return sent;
+  }
+
+  /** Envoie un message à un client authentifié précis. */
+  sendTo(clientId, type, data) {
+    const client = this._clients.get(clientId);
+    if (!client?.authed) return false;
+    this._send(client.ws, { type, data });
+    return true;
   }
 
   /** Diffuse un message à tous les clients connectés. */
@@ -173,6 +183,7 @@ class WsServer {
         clearTimeout(client.authTimer);
         logger.debug('WS: client authentifié', { clientId });
         this._send(client.ws, { type: 'authenticated' });
+        this.emit('authenticated', clientId);
       } else {
         logger.warn('WS: jeton invalide, fermeture', { clientId });
         client.ws.close(CLOSE_UNAUTHORIZED, 'jeton invalide');
@@ -224,6 +235,7 @@ class WsServer {
     const extensions = client ? [...client.extensions] : [];
     this._clients.delete(clientId);
     logger.info('WS: client déconnecté', { clientId, extensions });
+    if (client?.authed) this.emit('closed', clientId);
   }
 
   _send(ws, payload) {

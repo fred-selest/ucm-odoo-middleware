@@ -29,13 +29,23 @@ function startApp() {
   loadBlacklist();
   loadStatsTab();
   loadExtensionsList();
-  setInterval(fetchStatus,          5000);
-  setInterval(fetchLogs,            3000);
-  setInterval(fetchWebhooks,        30000);
-  setInterval(fetchAgentStatus,     10000);
-  setInterval(fetchWsClients,       5000);
-  setInterval(fetchMissedCallsToday,60000);
-  setInterval(loadStatsTab,         60000);
+  // Statut, journaux et clients WS arrivent en direct par le WebSocket :
+  // l'interrogation HTTP ne sert que de secours quand le flux est coupé.
+  // Les rafraîchissements lents sont suspendus quand l'onglet est masqué.
+  const ifPolling = (fn) => () => { if (!wsLive && !document.hidden) fn(); };
+  const ifVisible = (fn) => () => { if (!document.hidden) fn(); };
+  setInterval(ifPolling(fetchStatus),           5000);
+  setInterval(ifPolling(fetchLogs),             3000);
+  setInterval(ifPolling(fetchWsClients),        5000);
+  setInterval(ifVisible(fetchWebhooks),         30000);
+  setInterval(ifVisible(fetchAgentStatus),      30000); // + rafraîchi sur événement WS
+  setInterval(ifVisible(fetchMissedCallsToday), 60000);
+  setInterval(ifVisible(loadStatsTab),          60000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    // Retour sur l'onglet : rattrapage immédiat
+    fetchStatus(); fetchLogs(); fetchWsClients(); fetchAgentStatus(); fetchMissedCallsToday();
+  });
   // Mémorisation extension click-to-call
   const dialExtenEl = document.getElementById('dialExten');
   dialExtenEl.value = localStorage.getItem('ucm_dial_exten') || '';
@@ -58,9 +68,16 @@ function startApp() {
 async function fetchStatus() {
   try {
     const r = await apiFetch('/api/status');
-    const d = await r.json();
+    renderStatus(await r.json());
+  } catch { }
+}
+
+/** Affiche le statut (réponse /api/status ou message WS « status »). */
+function renderStatus(d) {
+  try {
     showAppVersion(d?.version);
     if (!d?.ucm) return;
+    if (d.websocket) renderWsClients(d.websocket);
 
     const isWebhook = d.ucm.mode === 'webhook';
     let ucmStatusDot = '';
@@ -113,6 +130,14 @@ async function fetchLogs() {
     logLines = (await r.json()).slice(-MAX_LOG_LINES);
     if (!logPaused) renderLogs();
   } catch { }
+}
+
+/** Ajoute une ligne reçue en direct par le WebSocket. */
+function appendLog(entry) {
+  if (!entry) return;
+  logLines.push(entry);
+  if (logLines.length > MAX_LOG_LINES) logLines = logLines.slice(-MAX_LOG_LINES);
+  if (!logPaused) renderLogs();
 }
 
 function renderLogs() {
@@ -202,21 +227,24 @@ async function fetchWsClients() {
   try {
     const r = await apiFetch('/api/ws/clients');
     if (!r.ok) return;
-    const d = await r.json();
-    const tbody = document.getElementById('wsBody');
-    const subs = d.subscriptions || {};
-    const entries = Object.entries(subs);
-    if (!entries.length) {
-      tbody.innerHTML = '<tr><td colspan="2" class="text-center text-muted py-3 small">Aucun agent connecté</td></tr>';
-      return;
-    }
-    tbody.innerHTML = entries.map(([id, exts]) =>
-      `<tr>
-        <td><code class="small">${esc(id)}</code></td>
-        <td><span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25">${exts.length ? exts.map(e => esc(e)).join(', ') : '—'}</span></td>
-      </tr>`
-    ).join('');
+    renderWsClients(await r.json());
   } catch { }
+}
+
+function renderWsClients(d) {
+  const tbody = document.getElementById('wsBody');
+  if (!tbody) return;
+  const entries = Object.entries(d?.subscriptions || {});
+  if (!entries.length) {
+    tbody.innerHTML = '<tr><td colspan="2" class="text-center text-muted py-3 small">Aucun agent connecté</td></tr>';
+    return;
+  }
+  tbody.innerHTML = entries.map(([id, exts]) =>
+    `<tr>
+      <td><code class="small">${esc(id)}</code></td>
+      <td><span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25">${exts.length ? exts.map(e => esc(e)).join(', ') : '—'}</span></td>
+    </tr>`
+  ).join('');
 }
 
 // ── Agent Status ───────────────────────────────────────────────────────────
