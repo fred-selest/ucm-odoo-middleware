@@ -180,7 +180,8 @@ sans cet en-tête vient du réseau interne (tunnel SSH, réseau Docker, localhos
 | `/api/*`, WebSocket `/ws` (message `auth` avec le jeton de session) | session admin |
 | `/api/recordings/download/*` | session ou interne (Whisper) |
 | `/api/phonebook/ucm.xml` | IP du PABX (`UCM_HOST`, `PHONEBOOK_ALLOWED_IPS`), jeton webhook ou session |
-| `/webhook/:token`, `/api/webhook/odoo/partner`, `/webhooks/email-opportunite` | jeton webhook (`?token=` ou `X-Webhook-Token`) |
+| `/webhook/:token`, `/webhooks/email-opportunite` | jeton webhook (`?token=` ou `X-Webhook-Token`) |
+| `/api/webhook/odoo/partner` | secret dédié `ODOO_WEBHOOK_SECRET` (≥ 32 car., temps constant ; absent → 503) |
 | `/api/dougs/*`, `/metrics`, `/api-docs` | interne uniquement |
 
 Les sessions admin sont persistées dans `data/sessions.json` (0600) et survivent aux redémarrages.
@@ -219,6 +220,12 @@ Métriques exposées (préfixe `ucm_`) :
 Compatible avec n'importe quel scrape Prometheus standard.
 
 ## Changelog
+
+### v2.5.0 — 2026-12-10
+- **Enrichissement SIRENE automatique sécurisé** (automatisation Odoo « Enrichissement SIRENE automatique » → `/api/webhook/odoo/partner`) :
+  secret dédié, corps ignoré sauf l'id (fiche relue dans Odoo), identité certaine exigée (SIRET saisi, TVA FR saisie, ou nom exact
+  et unique pour une fiche société), homonymes → note « à vérifier » sans écriture, champs existants et type de fiche jamais modifiés.
+- Odoo 19.3 : `is_company` est calculé depuis la TVA → saisir le SIRET d'une nouvelle société déclenche l'enrichissement.
 
 ### v2.4.0 — 2026-12-10
 - **Sécurité** : WebSocket authentifié ; routes Dougs, métriques et docs API réservées à l'interne ; enregistrements, test Odoo et SIRENE sous session ; annuaire PABX par IP/jeton ; webhooks entrants par jeton ; `/status` et `/health` publics réduits ; PWA sans cache des données API.
