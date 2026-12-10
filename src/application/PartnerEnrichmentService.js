@@ -13,8 +13,13 @@
  * Homonymes ou correspondance approximative → aucune écriture de données, une
  * note « à vérifier » listant les candidats est posée dans le chatter.
  *
- * Toujours : fiches entreprise uniquement (jamais un particulier), champs déjà
- * remplis jamais écrasés (enrichFromSirene + Google Places ne complètent que le vide).
+ * Toujours : champs déjà remplis jamais écrasés (enrichFromSirene + Google
+ * Places ne complètent que le vide), type de fiche jamais modifié.
+ * La recherche par NOM est réservée aux fiches « société » : un particulier
+ * pourrait porter le nom exact d'une entreprise individuelle. Odoo 19.3 ne
+ * marque une fiche « société » que si elle a une TVA ; pour les autres, la
+ * saisie d'un SIRET (ou d'une TVA) est le geste explicite qui déclenche
+ * l'enrichissement — sans ambiguïté possible.
  */
 
 const LEGAL_FORMS = [
@@ -123,15 +128,21 @@ class PartnerEnrichmentService {
 
     const p = await this.crm.getContactFull(id);
     if (!p) return { ok: true, skipped: true, reason: 'contact introuvable' };
-    if (!p.isCompany) return { ok: true, skipped: true, reason: 'particulier : pas d\'enrichissement SIRENE' };
 
     const name = (p.name || '').trim();
-    if (!name || name.startsWith('Inconnu ')) return { ok: true, skipped: true, reason: 'pas de nom exploitable' };
-
-    const hasAddress = !!(p.street?.trim() && p.city?.trim());
     const siret = cleanDigits(p.companyRegistry);
     const siren = sirenFromVat(p.vat);
-    if (hasAddress && (siret || p.vat?.trim())) {
+    const hasLegalId = siret.length === 14 || !!siren;
+
+    if (!p.isCompany && !hasLegalId) {
+      return { ok: true, skipped: true, reason: 'ni société ni SIRET/TVA saisi : pas d\'enrichissement' };
+    }
+    if (!hasLegalId && (!name || name.startsWith('Inconnu '))) {
+      return { ok: true, skipped: true, reason: 'pas de nom exploitable' };
+    }
+
+    const hasAddress = !!(p.street?.trim() && p.city?.trim());
+    if (hasAddress && siret && p.vat?.trim()) {
       return { ok: true, skipped: true, reason: 'fiche déjà complète' };
     }
 

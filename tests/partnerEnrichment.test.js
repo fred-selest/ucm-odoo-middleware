@@ -71,7 +71,7 @@ describe('normalizeCompanyName / pickConfidentMatch', () => {
 });
 
 describe('PartnerEnrichmentService.enrichPartner', () => {
-  test('particulier → jamais enrichi', async () => {
+  test('particulier sans SIRET/TVA → jamais enrichi (même nom exact d\'une EI)', async () => {
     const { svc, crm, sireneService } = makeService({ partner: company({ isCompany: false, name: 'Jean Martin' }) });
     const r = await svc.enrichPartner(42);
     expect(r.skipped).toBe(true);
@@ -141,9 +141,9 @@ describe('PartnerEnrichmentService.enrichPartner', () => {
     expect(crm.enrichFromSirene).toHaveBeenCalledWith(42, siege, { setCompanyType: false });
   });
 
-  test('fiche complète (adresse + SIRET) → rien', async () => {
+  test('fiche complète (adresse + SIRET + TVA) → rien', async () => {
     const { svc, crm, sireneService } = makeService({
-      partner: company({ street: '1 rue X', city: 'Colmar', companyRegistry: '79913302000039' }),
+      partner: company({ street: '1 rue X', city: 'Colmar', companyRegistry: '79913302000039', vat: 'FR52799133020' }),
     });
     expect((await svc.enrichPartner(42)).skipped).toBe(true);
     expect(sireneService.searchBySiret).not.toHaveBeenCalled();
@@ -159,5 +159,26 @@ describe('PartnerEnrichmentService.enrichPartner', () => {
     });
     await svc.enrichPartner(42);
     expect(crm.updateContact).toHaveBeenCalledWith(42, { website: 'https://selest.info' });
+  });
+
+  test('fiche non « société » (Odoo 19.3 : pas de TVA) mais SIRET saisi → enrichie par SIRET', async () => {
+    const m = etab({ siren: '799133020', siret: '79913302000039', denomination: 'SELEST INFORMATIQUE' });
+    const { svc, crm, sireneService } = makeService({
+      partner: company({ isCompany: false, companyRegistry: '79913302000039' }),
+      bySiret: { '79913302000039': m },
+    });
+    expect((await svc.enrichPartner(42)).enriched).toBe(true);
+    expect(sireneService.searchByName).not.toHaveBeenCalled();
+    expect(crm.enrichFromSirene).toHaveBeenCalledWith(42, m, { setCompanyType: false });
+  });
+
+  test('adresse + TVA mais pas de SIRET → complète le SIRET via la TVA', async () => {
+    const siege = etab({ siren: '799133020', siret: '79913302000039', denomination: 'SELEST INFORMATIQUE' });
+    const { svc, crm } = makeService({
+      partner: company({ street: '1 rue X', city: 'Colmar', vat: 'FR52799133020' }),
+      bySiren: { '799133020': siege },
+    });
+    expect((await svc.enrichPartner(42)).enriched).toBe(true);
+    expect(crm.enrichFromSirene).toHaveBeenCalledWith(42, siege, { setCompanyType: false });
   });
 });
