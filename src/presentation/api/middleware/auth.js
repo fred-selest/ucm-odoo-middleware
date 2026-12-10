@@ -1,11 +1,73 @@
 'use strict';
 
 const { v4: uuidv4 } = require('uuid');
+const fs = require('fs');
+const path = require('path');
 const { AppError } = require('./errorHandler');
 
-// ── Sessions en mémoire ──────────────────────────────────────────────────────
+// ── Sessions (mémoire + persistance disque) ─────────────────────────────────
 // token → { uid, username, expiresAt }
-const SESSIONS = new Map();
+//
+// Les sessions survivent aux redémarrages : elles sont écrites (écriture
+// atomique, mode 0600) dans data/sessions.json, à côté de la base SQLite.
+// Désactivé sous Jest sauf si SESSIONS_FILE est défini explicitement.
+const SESSIONS_FILE = process.env.SESSIONS_FILE
+  || (process.env.JEST_WORKER_ID ? null
+    : path.join(path.dirname(process.env.DB_PATH || path.join(__dirname, '../../../../data/middleware.db')), 'sessions.json'));
+const PERSIST_DELAY_MS = 500;
+
+class SessionStore extends Map {
+  constructor(file) {
+    super();
+    this._file = file;
+    this._timer = null;
+    this._loading = true;
+    this._load();
+    this._loading = false;
+  }
+
+  set(key, value) { const r = super.set(key, value); this._schedule(); return r; }
+  delete(key) { const r = super.delete(key); if (r) this._schedule(); return r; }
+  clear() { const had = this.size > 0; super.clear(); if (had) this._schedule(); }
+
+  _load() {
+    if (!this._file) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this._file, 'utf8'));
+      const now = Date.now();
+      for (const [token, s] of Object.entries(raw || {})) {
+        if (s && typeof s.expiresAt === 'number' && s.expiresAt > now) super.set(token, s);
+      }
+    } catch (err) {
+      if (err.code !== 'ENOENT') {
+        // Fichier corrompu : on repart à vide (les utilisateurs se reconnectent)
+        require('../../../logger').warn('Sessions: fichier illisible, ignoré', { error: err.message });
+      }
+    }
+  }
+
+  _schedule() {
+    if (!this._file || this._loading || this._timer) return;
+    this._timer = setTimeout(() => { this._timer = null; this.flush(); }, PERSIST_DELAY_MS);
+    if (typeof this._timer.unref === 'function') this._timer.unref();
+  }
+
+  /** Écrit immédiatement (appelé aussi à l'arrêt du process). */
+  flush() {
+    if (!this._file) return;
+    if (this._timer) { clearTimeout(this._timer); this._timer = null; }
+    try {
+      fs.mkdirSync(path.dirname(this._file), { recursive: true });
+      const tmp = `${this._file}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(this)), { mode: 0o600 });
+      fs.renameSync(tmp, this._file);
+    } catch (err) {
+      require('../../../logger').warn('Sessions: écriture impossible', { error: err.message });
+    }
+  }
+}
+
+const SESSIONS = new SessionStore(SESSIONS_FILE);
 const SESSION_TTL = 8 * 60 * 60 * 1000; // 8 heures
 const SESSIONS_MAX = 10000; // Plafond anti-OOM (DoS via création massive)
 
@@ -97,5 +159,7 @@ module.exports = {
   requireSession,
   optionalSession,
   cleanupExpiredSessions,
+  flushSessions: () => SESSIONS.flush(),
+  SessionStore,
   SESSIONS, // Exporté pour les tests uniquement
 };

@@ -712,27 +712,6 @@ function createRouter({ ucmHttpClient, ucmWsClient, crmClient, odooClient, wsSer
       }
     });
 
-    // POST /api/blacklist/import - Import en masse (liste de numéros)
-    router.post('/api/blacklist/import', async (req, res) => {
-      try {
-        const { numbers, reason = 'Import en masse' } = req.body || {};
-        if (!Array.isArray(numbers) || !numbers.length) {
-          return res.status(400).json({ ok: false, error: 'numbers[] requis' });
-        }
-        let added = 0;
-        for (const num of numbers) {
-          const phone = String(num).trim();
-          if (phone.length >= 4) {
-            await callHistory.addToBlacklist(phone, reason, req.session?.username);
-            added++;
-          }
-        }
-        res.json({ ok: true, added });
-      } catch (err) {
-        res.status(500).json({ ok: false, error: err.message });
-      }
-    });
-
     // GET /api/blacklist/check/:phone - Vérifier si bloqué
     router.get('/api/blacklist/check/:phone', async (req, res) => {
       try {

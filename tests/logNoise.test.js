@@ -89,3 +89,15 @@ describe('HealthAgent — logs sur changement uniquement', () => {
     expect(count('warn', 'HealthAgent: Aucun appel')).toBe(2);
   });
 });
+
+describe('HealthAgent — Dolibarr non configuré', () => {
+  test('statut « disabled » au lieu de « unknown »', () => {
+    jest.useFakeTimers();
+    const agent = new HealthAgent();
+    agent._checkAll = jest.fn();
+    agent.start({ authenticated: true }, null, { authenticate: jest.fn() }, null, null, null);
+    expect(agent.status.dolibarr).toBe('disabled');
+    agent.stop();
+    jest.useRealTimers();
+  });
+});

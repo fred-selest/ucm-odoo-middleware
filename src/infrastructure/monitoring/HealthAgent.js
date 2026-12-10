@@ -35,6 +35,9 @@ class HealthAgent {
     this.callHistory = callHistory;
     this.dolibarrAgent = dolibarrAgent;
 
+    // Dolibarr non configuré : « disabled » plutôt qu'un « unknown » permanent
+    if (!this.dolibarrAgent) this.status.dolibarr = 'disabled';
+
     if (this.dolibarrAgent) {
       this.dolibarrAgent.on('connected',    () => { this.status.dolibarr = 'connected'; });
       this.dolibarrAgent.on('disconnected', () => { this.status.dolibarr = 'disconnected'; });

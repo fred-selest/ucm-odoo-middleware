@@ -63,6 +63,7 @@ async function main() {
   // 6. Arrêt propre
   const shutdown = async (signal) => {
     logger.info(`Signal ${signal} reçu — arrêt propre...`);
+    require('./presentation/api/middleware/auth').flushSessions();
     if (healthAgent) healthAgent.stop();
     if (c.cdrSyncService) c.cdrSyncService.stop();
     try {

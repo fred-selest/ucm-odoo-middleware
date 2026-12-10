@@ -3,7 +3,7 @@
 # Build stage
 # Debian trixie (glibc 2.41) : le binaire précompilé de sqlite3 6 exige glibc >= 2.38
 # (bookworm = 2.36 → ERR_DLOPEN_FAILED au démarrage)
-FROM node:22-trixie-slim AS builder
+FROM node:24-trixie-slim AS builder
 
 WORKDIR /app
 
@@ -20,7 +20,7 @@ RUN --mount=type=cache,target=/root/.npm \
     npm ci --omit=dev && npm cache clean --force
 
 # Runtime stage
-FROM node:22-trixie-slim AS runtime
+FROM node:24-trixie-slim AS runtime
 
 WORKDIR /app
 
