@@ -14,6 +14,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY package*.json ./
 
 # Install dependencies with cache mount for faster builds
+# sqlite3 compilé depuis les sources : le binaire précompilé de sqlite3 6
+# exige glibc 2.38, absente de node:22-slim (Debian bookworm, glibc 2.36)
+ENV npm_config_build_from_source=sqlite3
 RUN --mount=type=cache,target=/root/.npm \
     npm ci --omit=dev && npm cache clean --force
 
@@ -36,6 +39,9 @@ COPY --from=builder --chown=nodejs:nodejs /app/node_modules ./node_modules
 
 # Copy application files
 COPY --chown=nodejs:nodejs . .
+
+# Smoke-test des modules natifs : le build échoue plutôt que le conteneur au démarrage
+RUN node -e "new (require('sqlite3').Database)(':memory:').close()"
 
 # Create data and logs directories
 RUN mkdir -p /tmp/ucm-odoo-data /app/logs && \
