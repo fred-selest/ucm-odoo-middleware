@@ -127,26 +127,27 @@ describe('PWA — index.html', () => {
   });
 });
 
-describe('PWA — docker-compose bind mounts', () => {
-  test('manifest.json bind-monté', () => {
-    const compose = fs.readFileSync(
-      path.join(__dirname, '..', 'docker-compose.yml'), 'utf8'
-    );
-    expect(compose).toMatch(/manifest\.json:/);
+describe('PWA — fichiers embarqués dans l\'image Docker', () => {
+  // Le code est figé dans l'image (plus de bind mount fichier par fichier :
+  // un fichier ajouté sous src/ n'était pas monté → 404/500 silencieux).
+  const root = path.join(__dirname, '..');
+  const compose = fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8');
+  const dockerignore = fs.readFileSync(path.join(root, '.dockerignore'), 'utf8');
+
+  test('aucun bind mount de ./src dans docker-compose.yml', () => {
+    expect(compose).not.toMatch(/\.\/src\//);
   });
 
-  test('sw.js bind-monté', () => {
-    const compose = fs.readFileSync(
-      path.join(__dirname, '..', 'docker-compose.yml'), 'utf8'
-    );
-    expect(compose).toMatch(/sw\.js:/);
+  test('src/ et les assets PWA ne sont pas exclus du contexte de build', () => {
+    const lines = dockerignore.split('\n').map((l) => l.trim());
+    for (const f of ['src', 'src/', 'src/presentation', 'manifest.json', 'sw.js', '*.svg']) {
+      expect(lines).not.toContain(f);
+    }
   });
 
-  test('icons bind-montés', () => {
-    const compose = fs.readFileSync(
-      path.join(__dirname, '..', 'docker-compose.yml'), 'utf8'
-    );
-    expect(compose).toMatch(/icon-192\.svg:/);
-    expect(compose).toMatch(/icon-512\.svg:/);
+  test('les assets PWA existent dans src/', () => {
+    for (const f of ['manifest.json', 'sw.js', 'icons/icon-192.svg', 'icons/icon-512.svg']) {
+      expect(fs.existsSync(path.join(root, 'src/presentation/admin', f))).toBe(true);
+    }
   });
 });

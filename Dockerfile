@@ -15,7 +15,7 @@ COPY package*.json ./
 
 # Install dependencies with cache mount for faster builds
 RUN --mount=type=cache,target=/root/.npm \
-    npm ci --only=production && npm cache clean --force
+    npm ci --omit=dev && npm cache clean --force
 
 # Runtime stage
 FROM node:22-slim AS runtime

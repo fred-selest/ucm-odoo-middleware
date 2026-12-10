@@ -22,6 +22,7 @@ class HealthAgent {
     this.alerted              = false;
     this._wsDisconnectedAt    = null;  // timestamp déconnexion WS UCM
     this._wsAlerted           = false; // alerte Telegram envoyée
+    this._noCallsWarnedFor    = null;  // lastCallAt déjà signalé comme ancien
   }
 
   start(ucmHttpClient, ucmWsClient, odooClient, wsServer, callHistory, dolibarrAgent = null) {
@@ -99,8 +100,14 @@ class HealthAgent {
       this.status.lastCallAt = dbStats.lastCall;
       this.status.callsToday = dbStats.todayCount;
 
+      // Un seul avertissement par période d'inactivité (avant : toutes les 30 s)
       if (dbStats.noRecentCalls) {
-        logger.warn(`HealthAgent: Aucun appel depuis ${dbStats.lastCall || 'longtemps'}`);
+        if (this._noCallsWarnedFor !== dbStats.lastCall) {
+          this._noCallsWarnedFor = dbStats.lastCall;
+          logger.warn(`HealthAgent: Aucun appel depuis ${dbStats.lastCall || 'longtemps'}`);
+        }
+      } else {
+        this._noCallsWarnedFor = null;
       }
 
       this.status.ucmHttp = this.ucmHttpClient?.authenticated ? 'connected' : 'disconnected';
@@ -193,8 +200,12 @@ class HealthAgent {
     return Math.floor(diff / (1000 * 60 * 60));
   }
 
+  /**
+   * Compare uniquement les champs d'état des services : uptime, mémoire et
+   * compteurs varient à chaque cycle et faisaient logger l'état toutes les 30 s.
+   */
   _hasStatusChanged(prev, curr) {
-    return JSON.stringify(prev) !== JSON.stringify(curr);
+    return HealthAgent.STATE_FIELDS.some((k) => prev[k] !== curr[k]);
   }
 
   getStatus() {
@@ -235,5 +246,7 @@ class HealthAgent {
     }
   }
 }
+
+HealthAgent.STATE_FIELDS = ['ucmHttp', 'ucmWebSocket', 'odoo', 'dolibarr', 'database', 'websocket'];
 
 module.exports = HealthAgent;

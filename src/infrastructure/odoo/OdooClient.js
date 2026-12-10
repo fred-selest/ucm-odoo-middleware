@@ -40,8 +40,11 @@ class OdooClient {
       {},
     ]);
     if (!uid || typeof uid !== 'number') throw new Error('Odoo auth échouée — uid non retourné');
+    const changed = this._uid !== uid;
     this._uid = uid;
-    logger.info('Odoo: authentifié', { uid: this._uid });
+    // Le HealthAgent ré-authentifie toutes les 30 s : ne logger en info qu'au
+    // premier login ou si l'uid change, sinon debug.
+    logger[changed ? 'info' : 'debug']('Odoo: authentifié', { uid: this._uid });
     return this._uid;
   }
 

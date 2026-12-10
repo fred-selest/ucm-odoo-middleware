@@ -3,6 +3,9 @@
 const logger = require('../../../logger');
 const { v4: uuidv4 } = require('uuid');
 
+// Endpoints appelés en boucle par les sondes : succès loggés en debug
+const QUIET_PATHS = new Set(['/health', '/metrics', '/status']);
+
 /**
  * Middleware de logging des requêtes HTTP
  * Ajoute un ID de requête unique et logue les informations de requête/réponse
@@ -26,7 +29,12 @@ function requestLogger(req, res, next) {
   // Hook pour loguer la fin de la requête
   res.on('finish', () => {
     const duration = Date.now() - req.startTime;
-    const logLevel = res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info';
+    let logLevel = res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info';
+    // Sondes (healthcheck Docker, monitoring) et réponses 304 du polling admin :
+    // en debug pour ne pas noyer les logs (≈ 50 000 lignes/jour avant).
+    if (logLevel === 'info' && (QUIET_PATHS.has(req.path) || res.statusCode === 304)) {
+      logLevel = 'debug';
+    }
 
     logger[logLevel]('Requête traitée', {
       requestId,
