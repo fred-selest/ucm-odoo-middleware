@@ -169,7 +169,8 @@ class PartnerEnrichmentService {
 
     if (!match) return { ok: true, skipped: true, reason: `aucun résultat (${how})` };
 
-    await this.crm.enrichFromSirene(id, match);
+    // Le type de fiche (société / particulier) reste celui choisi dans Odoo
+    await this.crm.enrichFromSirene(id, match, { setCompanyType: false });
     this.logger.info('Enrichissement SIRENE appliqué', { partnerId: id, siret: match.siret, via: how });
 
     await this._completeFromPlaces(id, p, name, match);

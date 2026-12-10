@@ -89,7 +89,7 @@ describe('PartnerEnrichmentService.enrichPartner', () => {
     const { svc, crm } = makeService({ partner: company(), byName: [m] });
     const r = await svc.enrichPartner(42);
     expect(r.enriched).toBe(true);
-    expect(crm.enrichFromSirene).toHaveBeenCalledWith(42, m);
+    expect(crm.enrichFromSirene).toHaveBeenCalledWith(42, m, { setCompanyType: false });
   });
 
   test('homonymes → aucune écriture de données, note « à vérifier »', async () => {
@@ -116,7 +116,7 @@ describe('PartnerEnrichmentService.enrichPartner', () => {
     const r = await svc.enrichPartner(42);
     expect(r.enriched).toBe(true);
     expect(sireneService.searchByName).not.toHaveBeenCalled();
-    expect(crm.enrichFromSirene).toHaveBeenCalledWith(42, m);
+    expect(crm.enrichFromSirene).toHaveBeenCalledWith(42, m, { setCompanyType: false });
   });
 
   test('SIRET saisi mais la source renvoie un autre établissement → refus', async () => {
@@ -138,7 +138,7 @@ describe('PartnerEnrichmentService.enrichPartner', () => {
     });
     const r = await svc.enrichPartner(42);
     expect(r.enriched).toBe(true);
-    expect(crm.enrichFromSirene).toHaveBeenCalledWith(42, siege);
+    expect(crm.enrichFromSirene).toHaveBeenCalledWith(42, siege, { setCompanyType: false });
   });
 
   test('fiche complète (adresse + SIRET) → rien', async () => {

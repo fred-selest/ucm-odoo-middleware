@@ -261,7 +261,7 @@ class OdooClient {
    * 
    * RÈGLE : Ne jamais écraser les champs déjà remplis manuellement dans Odoo.
    */
-  async enrichFromSirene(partnerId, sireneData) {
+  async enrichFromSirene(partnerId, sireneData, { setCompanyType = true } = {}) {
     await this.ensureAuthenticated();
 
     // Lire le contact existant pour ne remplir que les champs vides
@@ -327,8 +327,11 @@ class OdooClient {
     }
 
     // Personne physique (EI, auto-entrepreneur) si catégorie juridique 1000–1999
-    const catJur = parseInt(sireneData.categorieJuridique || '0', 10);
-    values.is_company = catJur === 0 || catJur >= 2000;
+    // (désactivable : l'enrichissement automatique ne change jamais le type de fiche)
+    if (setCompanyType) {
+      const catJur = parseInt(sireneData.categorieJuridique || '0', 10);
+      values.is_company = catJur === 0 || catJur >= 2000;
+    }
 
     await this._callModel('res.partner', 'write', [[partnerId], values]);
     logger.info('Odoo: contact enrichi via SIRENE', { partnerId, siret: sireneData.siret, updatedFields: Object.keys(values) });
