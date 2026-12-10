@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
 
 # Build stage
-FROM node:22-slim AS builder
+# Debian trixie (glibc 2.41) : le binaire précompilé de sqlite3 6 exige glibc >= 2.38
+# (bookworm = 2.36 → ERR_DLOPEN_FAILED au démarrage)
+FROM node:22-trixie-slim AS builder
 
 WORKDIR /app
 
@@ -14,14 +16,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY package*.json ./
 
 # Install dependencies with cache mount for faster builds
-# sqlite3 compilé depuis les sources : le binaire précompilé de sqlite3 6
-# exige glibc 2.38, absente de node:22-slim (Debian bookworm, glibc 2.36)
-ENV npm_config_build_from_source=sqlite3
 RUN --mount=type=cache,target=/root/.npm \
     npm ci --omit=dev && npm cache clean --force
 
 # Runtime stage
-FROM node:22-slim AS runtime
+FROM node:22-trixie-slim AS runtime
 
 WORKDIR /app
 
