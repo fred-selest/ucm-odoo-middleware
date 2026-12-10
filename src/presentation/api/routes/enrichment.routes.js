@@ -5,10 +5,12 @@
 
 const logger = require('../../../logger');
 const { _getPartnerName } = require('./shared');
-const { webhookTokenOrLocal } = require('../middleware/access');
+const { sharedSecretOrLocal } = require('../middleware/access');
+const { webhookLimiter } = require('../middleware');
+const { PartnerEnrichmentService } = require('../../../application/PartnerEnrichmentService');
 
 module.exports = function registerEnrichment(router, ctx) {
-  const { webhookManager, sireneService, annuaireService, googlePlacesService, cdrSyncService, crm } = ctx;
+  const { sireneService, annuaireService, googlePlacesService, cdrSyncService, crm } = ctx;
 
   // ── SIRENE INSEE — Enrichissement fiches clients ────────────────────────
 
@@ -182,109 +184,38 @@ module.exports = function registerEnrichment(router, ctx) {
   });
 
   /**
-   * POST /api/webhook/odoo/partner
-   * Webhook appelé par une action automatisée Odoo lors de la création/modification d'un contact.
-   * Body Odoo : { id, name, company_name, company_registry, ... }
+   * POST /api/webhook/odoo/partner?token=<ODOO_WEBHOOK_SECRET>
+   * Webhook de l'action automatisée Odoo « Enrichissement SIRENE automatique »
+   * (création / modification d'une société). Le corps n'est utilisé QUE pour
+   * l'identifiant : la fiche est relue dans Odoo, et l'enrichissement n'écrit
+   * rien sans identification certaine (voir PartnerEnrichmentService).
    */
-  router.post('/api/webhook/odoo/partner', webhookTokenOrLocal(webhookManager), async (req, res) => {
-    try {
-      const record = req.body || {};
-      const partnerId = record.id;
-      if (!partnerId) return res.status(400).json({ ok: false, error: 'id partenaire manquant' });
-
-      const searchName = record.company_name || record.name;
-      if (!searchName || searchName.startsWith('Inconnu ')) {
-        return res.json({ ok: true, skipped: true, reason: 'pas de nom d\'entreprise exploitable' });
-      }
-
-      // Relire le contact depuis Odoo (le body webhook est souvent incomplet)
-      const existing = crm ? await crm.getContactFull(partnerId) : null;
-
-      // Ne pas re-enrichir si la fiche contient DÉJÀ des données manuelles
-      // On vérifie chaque champ critique individuellement
-      const hasVat = existing?.vat?.trim();
-      const hasSiret = existing?.companyRegistry?.trim();
-      const hasAddress = existing?.street?.trim() || existing?.city?.trim();
-      const hasPhone = existing?.phone?.trim();
-      
-      // Si l'utilisateur a rempli manuellement le SIRET ou la TVA, on ne touche pas
-      if (hasVat || hasSiret) {
-        logger.info('Webhook Odoo: fiche protégée (SIRET/TVA déjà renseignés)', { 
-          partnerId, 
-          hasVat: !!hasVat, 
-          hasSiret: !!hasSiret 
-        });
-        return res.json({ 
-          ok: true, 
-          skipped: true, 
-          reason: 'SIRET ou TVA déjà renseignés manuellement - enrichissement ignoré' 
-        });
-      }
-      
-      // Si la fiche est déjà complète, on ne fait rien
-      if (hasAddress && hasPhone) {
-        return res.json({ ok: true, skipped: true, reason: 'fiche déjà complète' });
-      }
-
-      logger.info('Webhook Odoo → enrichissement', { partnerId, name: searchName, missingFields: { hasVat, hasSiret, hasAddress, hasPhone } });
-
-      // 1. Essayer SIRENE INSEE
-      let sireneData = null;
-      if (sireneService?.isConfigured) {
-        const results = await sireneService.searchByName(searchName, 5);
-        sireneData = results.find(e => e.siege && e.actif) || results.find(e => e.actif) || results[0];
-      }
-
-      // 2. Fallback Annuaire Entreprises
-      if (!sireneData && annuaireService) {
-        logger.info('Webhook: fallback Annuaire Entreprises', { partnerId, name: searchName });
-        const results = await annuaireService.searchByName(searchName, 5);
-        sireneData = results.find(e => e.siege && e.actif) || results.find(e => e.actif) || results[0];
-      }
-
-      if (!sireneData) {
-        return res.json({ ok: true, skipped: true, reason: 'aucun résultat SIRENE ni Annuaire' });
-      }
-
-      if (crm.enrichFromSirene) {
-        await crm.enrichFromSirene(partnerId, sireneData);
-      }
-
-      // 3. Compléter avec Google Places (téléphone + site web)
-      if (googlePlacesService?.isConfigured) {
-        try {
-          const city = sireneData.adresse?.commune || '';
-          const placesData = await googlePlacesService.search(searchName, city);
-          if (placesData) {
-            const updates = {};
-            if (placesData.phoneIntl) updates.phone = placesData.phoneIntl;
-            if (placesData.website) updates.website = placesData.website;
-            if (Object.keys(updates).length > 0) {
-              await crm.updateContact(partnerId, updates);
-              logger.info('Webhook Google Places: contact complété', { partnerId, ...updates });
-
-              // Note dans le chatter Odoo
-              const noteLines = ['Complété via Google Places'];
-              if (updates.phone) noteLines.push(`Téléphone : ${updates.phone}`);
-              if (updates.website) noteLines.push(`Site web : ${updates.website}`);
-              if (placesData.rating) noteLines.push(`Note Google : ${placesData.rating}/5 (${placesData.userRatingsTotal || 0} avis)`);
-              try {
-                await crm.addContactNote(partnerId, noteLines.join('\n'));
-              } catch (e) { /* non bloquant */ }
-            }
-          }
-        } catch (err) {
-          logger.warn('Webhook Google Places: erreur (non bloquante)', { error: err.message });
-        }
-      }
-
-      // Re-résoudre les appels « Inconnu » en arrière-plan
-      cdrSyncService.resolveContacts().catch(() => {});
-
-      res.json({ ok: true, enriched: true, siret: sireneData.siret, source: sireneData.source });
-    } catch (err) {
-      logger.error('Webhook enrichissement: erreur', { error: err.message });
-      res.status(500).json({ ok: false, error: err.message });
-    }
+  const enrichment = new PartnerEnrichmentService({
+    crm, sireneService, annuaireService, googlePlacesService, logger,
   });
+
+  router.post('/api/webhook/odoo/partner',
+    webhookLimiter,
+    sharedSecretOrLocal('ODOO_WEBHOOK_SECRET'),
+    async (req, res) => {
+      try {
+        const record = req.body || {};
+        if (record._model && record._model !== 'res.partner') {
+          return res.status(400).json({ ok: false, error: 'modèle non supporté' });
+        }
+        const partnerId = record._id ?? record.id;
+        if (!partnerId) return res.status(400).json({ ok: false, error: 'id partenaire manquant' });
+
+        const result = await enrichment.enrichPartner(partnerId);
+        if (!result.ok) return res.status(400).json(result);
+        logger.info('Webhook Odoo SIRENE', { partnerId, ...result });
+
+        // Re-résoudre les appels « Inconnu » en arrière-plan
+        if (result.enriched) cdrSyncService?.resolveContacts?.().catch(() => {});
+        res.json(result);
+      } catch (err) {
+        logger.error('Webhook enrichissement: erreur', { error: err.message });
+        res.status(500).json({ ok: false, error: 'erreur interne' });
+      }
+    });
 };

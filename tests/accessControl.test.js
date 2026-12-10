@@ -57,13 +57,40 @@ describe('Contrôle d\'accès — requêtes venant d\'Internet (via NPM)', () =>
     expect(res.status).toBe(401);
   });
 
-  test('webhooks machine sans jeton → 401, avec jeton → passe la garde', async () => {
-    for (const path of ['/api/webhook/odoo/partner', '/webhooks/email-opportunite']) {
-      const denied = await request(app).post(path).set(INTERNET).send({});
-      expect(denied.status).toBe(401);
-      const ok = await request(app).post(`${path}?token=valid-token`).set(INTERNET).send({});
-      expect(ok.status).toBe(400); // garde franchie, payload vide refusé par la route
-    }
+  test('webhook email sans jeton → 401, avec jeton → passe la garde', async () => {
+    const path = '/webhooks/email-opportunite';
+    const denied = await request(app).post(path).set(INTERNET).send({});
+    expect(denied.status).toBe(401);
+    const ok = await request(app).post(`${path}?token=valid-token`).set(INTERNET).send({});
+    expect(ok.status).toBe(400); // garde franchie, payload vide refusé par la route
+  });
+
+  describe('webhook Odoo SIRENE (secret dédié ODOO_WEBHOOK_SECRET)', () => {
+    const SECRET = 's'.repeat(48);
+    const path = '/api/webhook/odoo/partner';
+    afterEach(() => { delete process.env.ODOO_WEBHOOK_SECRET; });
+
+    test('secret non configuré → 503 (route fermée)', async () => {
+      const res = await request(app).post(`${path}?token=${SECRET}`).set(INTERNET).send({ _id: 1 });
+      expect(res.status).toBe(503);
+    });
+
+    test('mauvais secret ou jeton UCM → 401', async () => {
+      process.env.ODOO_WEBHOOK_SECRET = SECRET;
+      for (const t of ['valid-token', 'x'.repeat(48), '']) {
+        const res = await request(app).post(`${path}?token=${t}`).set(INTERNET).send({ _id: 1 });
+        expect(res.status).toBe(401);
+      }
+    });
+
+    test('bon secret (query ou en-tête) → garde franchie', async () => {
+      process.env.ODOO_WEBHOOK_SECRET = SECRET;
+      const q = await request(app).post(`${path}?token=${SECRET}`).set(INTERNET).send({});
+      expect(q.status).toBe(400); // id manquant : c'est la route qui répond
+      const h = await request(app).post(path).set(INTERNET).set('X-Webhook-Token', SECRET).send({ _model: 'res.users', _id: 1 });
+      expect(h.status).toBe(400);
+      expect(h.body.error).toMatch(/modèle/);
+    });
   });
 
   test('annuaire PABX : IP inconnue → 403, IP du PABX → autorisé', async () => {

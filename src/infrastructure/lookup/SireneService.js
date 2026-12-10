@@ -29,7 +29,9 @@ class SireneService {
     if (!this.isConfigured) throw new Error('Clé API SIRENE non configurée');
     if (!name || name.trim().length < 2) throw new Error('Nom trop court (min 2 car.)');
 
-    const q = `denominationUniteLegale:"${name.trim()}" AND etatAdministratifUniteLegale:A`;
+    // Guillemets / antislash retirés : pas d'injection dans la requête INSEE
+    const safe = name.trim().replace(/["\\]/g, ' ');
+    const q = `denominationUniteLegale:"${safe}" AND etatAdministratifUniteLegale:A`;
     return this._searchEtablissements(q, limit);
   }
 

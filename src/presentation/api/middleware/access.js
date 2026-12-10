@@ -11,6 +11,7 @@
  * Un client Internet ne peut pas retirer ces en-têtes : NPM les réécrit.
  */
 
+const crypto = require('crypto');
 const { checkSession } = require('./auth');
 
 function isProxied(req) {
@@ -61,6 +62,30 @@ function webhookTokenOrLocal(webhookManager) {
   };
 }
 
+/** Comparaison en temps constant (pas de fuite par le temps de réponse). */
+function safeEqual(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a)).digest();
+  const hb = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+/**
+ * Secret partagé dédié à UN appelant (ex. Odoo) : `?token=` ou `X-Webhook-Token`
+ * comparé en temps constant à la variable d'environnement `envName`.
+ * Variable absente ou trop courte (< 32 car.) → route fermée (503) depuis Internet.
+ * Appel interne toujours accepté.
+ */
+function sharedSecretOrLocal(envName) {
+  return (req, res, next) => {
+    if (!isProxied(req)) return next();
+    const expected = process.env[envName] || '';
+    if (expected.length < 32) return deny(res, 503, 'Webhook non configuré');
+    const token = String(req.headers['x-webhook-token'] || req.query?.token || '').trim();
+    if (token && safeEqual(token, expected)) return next();
+    return deny(res, 401, 'Jeton webhook manquant ou invalide');
+  };
+}
+
 /**
  * IP autorisée (ex. IP publique du PABX), jeton webhook, session admin,
  * ou appel interne.
@@ -84,5 +109,7 @@ module.exports = {
   localOnly,
   sessionOrLocal,
   webhookTokenOrLocal,
+  sharedSecretOrLocal,
   allowlistOrAuth,
+  safeEqual,
 };
